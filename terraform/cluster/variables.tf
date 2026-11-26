@@ -15,12 +15,17 @@ variable "cluster_name" {
 
 variable "kubernetes_version" {
   type        = string
-  default     = "1.34"
+  default     = "1.35"
   description = <<-EOT
-    Kubernetes minor version for EKS control plane and managed addons.
-    Standard support window (no extended support surcharge) as of May 2026:
-      Standard : 1.33, 1.34, 1.35, 1.36
-      Extended  : 1.30, 1.31, 1.32  ← 6x hourly cost, avoid these
+    Kubernetes minor version for the EKS control plane and managed addons.
+
+    EKS standard support (no extended-support surcharge) as of Nov 2026:
+      Standard : 1.35 (until 2027-03), 1.36, 1.37
+      Extended : 1.34 from 2026-12-02, 1.33, 1.32 ($0.60/hr vs $0.10/hr)
+
+    Coupled to Karpenter: each k8s minor needs a minimum Karpenter version
+    (1.35 -> Karpenter >= 1.9). Check the Karpenter compatibility matrix
+    before bumping, and bump apps/karpenter/application.yaml in the same change.
     On ephemeral clusters (destroy/apply workflow) jump directly to any
     supported version — no sequential upgrade needed.
     Ref: https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html

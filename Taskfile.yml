@@ -44,31 +44,48 @@ tasks:
           --profile {{.PROFILE}}
 
   wait-for-monitoring:
-    desc: "Wait for Alertmanager pod to be ready before patching webhooks"
+    desc: "Wait for Alertmanager pod to be ready before patching webhooks (each wait capped at 10 min)"
     cmds:
       - echo "Waiting for monitoring namespace..."
       - |
+        i=0
         until kubectl get namespace monitoring 2>/dev/null | grep -q Active; do
-          echo "  monitoring namespace not ready, waiting 15s..."
+          i=$((i+1))
+          if [ "$i" -gt 40 ]; then
+            echo "ERROR: monitoring namespace not Active after 10 minutes"
+            exit 1
+          fi
+          echo "  monitoring namespace not ready, waiting 15s... ($i/40)"
           sleep 15
         done
       - echo "Waiting for Alertmanager secret to exist..."
       - |
+        i=0
         until kubectl get secret alertmanager-kube-prometheus-stack-alertmanager \
-          -n monitoring 2>/dev/null; do
-          echo "  Alertmanager secret not ready, waiting 15s..."
+          -n monitoring >/dev/null 2>&1; do
+          i=$((i+1))
+          if [ "$i" -gt 40 ]; then
+            echo "ERROR: Alertmanager secret not found after 10 minutes"
+            exit 1
+          fi
+          echo "  Alertmanager secret not ready, waiting 15s... ($i/40)"
           sleep 15
         done
       - echo "Waiting for Alertmanager pod to be ready..."
       - |
+        i=0
         until kubectl get pod -n monitoring \
           -l app.kubernetes.io/name=alertmanager \
           2>/dev/null | grep -q Running; do
-          echo "  Alertmanager not ready, waiting 15s..."
+          i=$((i+1))
+          if [ "$i" -gt 40 ]; then
+            echo "ERROR: Alertmanager pod not Running after 10 minutes"
+            exit 1
+          fi
+          echo "  Alertmanager not ready, waiting 15s... ($i/40)"
           sleep 15
         done
       - echo "Alertmanager ready. Proceeding with webhook patch."
-
   patch-alertmanager-webhooks:
     desc: "Patch Slack webhook URLs into Alertmanager config after apply"
     cmds:
@@ -312,6 +329,13 @@ tasks:
           exit 1
         fi
         echo "verify-clean: clean"
+  
+  rebuild-timed:
+    desc: "Timed apply -> converge -> destroy -> verify; appends docs/rebuild-log.csv (HOLD=1 pauses before destroy, DRY_RUN=1 makes no AWS changes)"
+    interactive: true
+    cmds:
+      - HOLD={{.HOLD | default "0"}} DRY_RUN={{.DRY_RUN | default "0"}} ./scripts/rebuild-timed.sh
+
 # ─────────────────────────────────────────────────────────────
 # UTILITIES
 # ─────────────────────────────────────────────────────────────

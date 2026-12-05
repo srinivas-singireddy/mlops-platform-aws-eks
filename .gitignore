@@ -20,3 +20,4 @@
 credentials.csv
 *.bak
 .Rhistory
+logs/

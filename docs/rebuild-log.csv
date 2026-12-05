@@ -1,2 +1,5 @@
 run_id,iac_branch,iac_sha,deploy_sha,hold,apply_s,converge_s,hold_s,preclean_s,destroy_s,verify_s,total_s,argocd_apps,fallbacks,result,failed_phase,hands_off
 20261205T124238Z,wip/tempo-phase1,8a4d25e,beb85eb,1,1146,94,418,65,834,6,2145,7,0,pass,,no
+20261205T133656Z,main,8127f8f,beb85eb,0,1100,79,0,55,771,5,2010,7,0,pass,,yes
+20261205T141031Z,main,8127f8f,beb85eb,0,1100,79,0,56,751,5,1991,7,0,pass,,yes
+20261205T144347Z,main,8127f8f,beb85eb,0,1169,78,0,55,753,5,2060,7,0,pass,,yes

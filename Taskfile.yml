@@ -276,24 +276,42 @@ tasks:
       - terraform destroy -auto-approve
 
   verify-clean:
-    desc: "Confirm no running resources remain — clusters, NAT, orphaned EBS"
+    desc: "Fail if any billable leftovers remain (lab-only account, so checks are account-wide)"
+    env:
+      AWS_PROFILE: '{{.PROFILE}}'
+      AWS_DEFAULT_REGION: '{{.REGION}}'
     cmds:
-      - echo "=== EKS Clusters ==="
-      - aws eks list-clusters --region {{.REGION}} --profile {{.PROFILE}} --output text
-      - echo "=== NAT Gateways ==="
       - |
-        aws ec2 describe-nat-gateways \
-          --region {{.REGION}} --profile {{.PROFILE}} \
-          --filter "Name=state,Values=available,pending" \
-          --query 'NatGateways[].NatGatewayId' --output text
-      - echo "=== Orphaned EBS Volumes (cluster {{.CLUSTER_NAME}}) ==="
-      - |
-        aws ec2 describe-volumes \
-          --region {{.REGION}} --profile {{.PROFILE}} \
-          --filter "Name=tag:ebs.csi.aws.com/cluster-name,Values={{.CLUSTER_NAME}}" \
-                   "Name=status,Values=available,creating" \
-          --query 'Volumes[].VolumeId' --output text
-
+        LEFT=0
+        check() {
+          NAME="$1"; shift
+          if ! OUT=$("$@" 2>&1); then
+            echo "ERROR    $NAME: query failed: $OUT"
+            LEFT=$((LEFT+1))
+            return
+          fi
+          if [ -n "$OUT" ] && [ "$OUT" != "None" ]; then
+            echo "LEFTOVER $NAME: $OUT"
+            LEFT=$((LEFT+1))
+          else
+            echo "ok       $NAME"
+          fi
+        }
+        check "EKS clusters"     aws eks list-clusters --query 'clusters[]' --output text
+        check "Non-default VPCs" aws ec2 describe-vpcs --filters Name=is-default,Values=false --query 'Vpcs[].VpcId' --output text
+        check "NAT gateways"     aws ec2 describe-nat-gateways --filter Name=state,Values=available,pending --query 'NatGateways[].NatGatewayId' --output text
+        check "EC2 instances"    aws ec2 describe-instances --filters Name=instance-state-name,Values=pending,running,stopping,stopped --query 'Reservations[].Instances[].InstanceId' --output text
+        check "ENIs"             aws ec2 describe-network-interfaces --query 'NetworkInterfaces[].NetworkInterfaceId' --output text
+        check "Elastic IPs"      aws ec2 describe-addresses --query 'Addresses[].AllocationId' --output text
+        check "EBS volumes"      aws ec2 describe-volumes --query 'Volumes[].VolumeId' --output text
+        check "ALB/NLB"          aws elbv2 describe-load-balancers --query 'LoadBalancers[].LoadBalancerArn' --output text
+        check "Classic ELB"      aws elb describe-load-balancers --query 'LoadBalancerDescriptions[].LoadBalancerName' --output text
+        echo "---"
+        if [ "$LEFT" -ne 0 ]; then
+          echo "verify-clean: FAILED ($LEFT problem(s))"
+          exit 1
+        fi
+        echo "verify-clean: clean"
 # ─────────────────────────────────────────────────────────────
 # UTILITIES
 # ─────────────────────────────────────────────────────────────

@@ -1,0 +1,2 @@
+run_id,iac_branch,iac_sha,deploy_sha,hold,apply_s,converge_s,hold_s,preclean_s,destroy_s,verify_s,total_s,argocd_apps,fallbacks,result,failed_phase,hands_off
+20261205T124238Z,wip/tempo-phase1,8a4d25e,beb85eb,1,1146,94,418,65,834,6,2145,7,0,pass,,no

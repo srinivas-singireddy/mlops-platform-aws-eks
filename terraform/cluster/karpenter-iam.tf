@@ -222,6 +222,9 @@ resource "aws_iam_instance_profile" "karpenter_node" {
 # managed node group role).
 
 resource "kubernetes_config_map_v1_data" "aws_auth_karpenter" {
+  # Wait for the whole EKS module: node group (creates aws-auth) and the
+  # admin access entries (without creator-admin, writes fail until these exist).
+  depends_on = [module.eks]
   metadata {
     name      = "aws-auth"
     namespace = "kube-system"

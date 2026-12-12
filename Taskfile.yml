@@ -1,10 +1,11 @@
 version: '3'
 
+dotenv: ['.env']
+
 # Global variables available to all tasks
 vars:
   CLUSTER_NAME: mlops-lab
   REGION: eu-central-1
-  PROFILE: mlops-platform
   DEPLOY_REPO: ../mlops-platform-deploy
 
 # ─────────────────────────────────────────────────────────────
@@ -41,7 +42,6 @@ tasks:
       - aws eks update-kubeconfig
           --name {{.CLUSTER_NAME}}
           --region {{.REGION}}
-          --profile {{.PROFILE}}
 
   wait-for-monitoring:
     desc: "Wait for Alertmanager pod to be ready before patching webhooks (each wait capped at 10 min)"
@@ -93,13 +93,11 @@ tasks:
         ALERTS_URL=$(aws secretsmanager get-secret-value \
           --secret-id mlops-platform/alertmanager/slack-webhook-alerts \
           --region {{.REGION}} \
-          --profile {{.PROFILE}} \
           --query SecretString \
           --output text)
         CRITICAL_URL=$(aws secretsmanager get-secret-value \
           --secret-id mlops-platform/alertmanager/slack-webhook-critical \
           --region {{.REGION}} \
-          --profile {{.PROFILE}} \
           --query SecretString \
           --output text)
         kubectl get secret alertmanager-kube-prometheus-stack-alertmanager \
@@ -209,7 +207,7 @@ tasks:
         - |
           for i in $(seq 1 12); do
             VOLS=$(aws ec2 describe-volumes \
-              --region {{.REGION}} --profile {{.PROFILE}} \
+              --region {{.REGION}} \
               --filter "Name=tag:ebs.csi.aws.com/cluster-name,Values={{.CLUSTER_NAME}}" \
               --query 'Volumes[].VolumeId' --output text 2>/dev/null)
             if [ -z "$VOLS" ]; then
@@ -295,7 +293,6 @@ tasks:
   verify-clean:
     desc: "Fail if any billable leftovers remain (lab-only account, so checks are account-wide)"
     env:
-      AWS_PROFILE: '{{.PROFILE}}'
       AWS_DEFAULT_REGION: '{{.REGION}}'
     cmds:
       - |
@@ -348,11 +345,11 @@ tasks:
       - echo "=== Deploy repo commits ==="
       - git -C {{.DEPLOY_REPO}} log --oneline -3
       - echo "=== Running clusters (must be empty before apply) ==="
-      - aws eks list-clusters --region {{.REGION}} --profile {{.PROFILE}} --output text
+      - aws eks list-clusters --region {{.REGION}} --output text
       - echo "=== NAT Gateways (must be empty before apply) ==="
       - |
         aws ec2 describe-nat-gateways \
-          --region {{.REGION}} --profile {{.PROFILE}} \
+          --region {{.REGION}} \
           --filter "Name=state,Values=available,pending" \
           --query 'NatGateways[].NatGatewayId' --output text
 

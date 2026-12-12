@@ -4,11 +4,6 @@ variable "region" {
 
 }
 
-variable "aws_profile" {
-  type    = string
-  default = "mlops-platform"
-
-}
 
 variable "name" {
   type        = string

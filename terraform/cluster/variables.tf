@@ -3,10 +3,6 @@ variable "region" {
   default = "eu-central-1"
 }
 
-variable "aws_profile" {
-  type    = string
-  default = "mlops-platform"
-}
 
 variable "cluster_name" {
   type    = string

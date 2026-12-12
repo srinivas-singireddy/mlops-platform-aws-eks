@@ -21,3 +21,6 @@ credentials.csv
 *.bak
 .Rhistory
 logs/
+
+# Local AWS profile for Task (absent in CI, where OIDC provides credentials)
+.env

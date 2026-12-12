@@ -61,9 +61,19 @@ module "eks" {
   # Enable IRSA — this creates the OIDC provider
   enable_irsa = true
 
-  # Grant the current caller (you) cluster admin via access entries.
-  # This is the modern replacement for the older aws-auth ConfigMap.
-  enable_cluster_creator_admin_permissions = true
+  enable_cluster_creator_admin_permissions = false
+
+  access_entries = {
+    for name, arn in local.cluster_admin_principals : name => {
+      principal_arn = arn
+      policy_associations = {
+        admin = {
+          policy_arn   = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+          access_scope = { type = "cluster" }
+        }
+      }
+    }
+  }
 
   # Managed addons
   cluster_addons = {

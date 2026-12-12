@@ -3,3 +3,4 @@ run_id,iac_branch,iac_sha,deploy_sha,hold,apply_s,converge_s,hold_s,preclean_s,d
 20261205T133656Z,main,8127f8f,beb85eb,0,1100,79,0,55,771,5,2010,7,0,pass,,yes
 20261205T141031Z,main,8127f8f,beb85eb,0,1100,79,0,56,751,5,1991,7,0,pass,,yes
 20261205T144347Z,main,8127f8f,beb85eb,0,1169,78,0,55,753,5,2060,7,0,pass,,yes
+20261212T143923Z,ci/explicit-cluster-access,fcd23af,beb85eb,1,1168,63,320,77,835,5,2148,7,0,pass,,no

@@ -5,6 +5,5 @@ terraform {
     region         = "eu-central-1"
     dynamodb_table = "mlops-tf-locks"
     encrypt        = true
-    profile        = "mlops-platform"
   }
 }

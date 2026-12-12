@@ -4,7 +4,6 @@
 ENDPOINT=$(aws eks describe-cluster \
   --name mlops-lab \
   --region eu-central-1 \
-  --profile mlops-platform \
   --query 'cluster.endpoint' \
   --output text)
 

@@ -1,0 +1,82 @@
+name: destroy
+
+# Safety-net teardown: nightly, plus on demand via "Run workflow".
+# Idempotent: if verify-clean finds nothing, the job ends green and touches nothing.
+# GitHub cron is UTC: 21:45 UTC = 22:45 Berlin in winter (CET), 23:45 in summer (CEST).
+# The role gha-mlops-destroy trusts only this file, on main, in environment "teardown".
+
+on:
+  schedule:
+    - cron: "45 21 * * *"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: platform-lifecycle
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-central-1
+  AWS_DEFAULT_REGION: eu-central-1
+  TF_IN_AUTOMATION: "true"
+
+jobs:
+  destroy:
+    runs-on: ubuntu-latest
+    environment: teardown
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Show OIDC subject (diagnostic, not a secret)
+        run: |
+          TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
+          echo "$TOKEN" | cut -d. -f2 | python3 -c 'import sys,base64,json; p=sys.stdin.read().strip(); p+="="*(-len(p)%4); print("sub:", json.loads(base64.urlsafe_b64decode(p))["sub"])'
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::938822141378:role/gha-mlops-destroy
+          aws-region: eu-central-1
+          role-duration-seconds: 7200
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.14.8
+          terraform_wrapper: false
+
+      - name: Install Task
+        run: |
+          sh -c "$(curl -fsSL https://taskfile.dev/install.sh)" -- -d -b "$HOME/.local/bin" v3.51.1
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Anything to destroy?
+        id: check
+        run: |
+          if task verify-clean; then
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            echo "### Nothing to destroy: account already clean" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Kubeconfig (only if the cluster exists)
+        if: steps.check.outputs.needed == 'true'
+        run: |
+          if aws eks describe-cluster --name mlops-lab >/dev/null 2>&1; then
+            task kubeconfig
+            kubectl auth whoami
+          else
+            echo "No EKS cluster: k8s-preclean will skip itself"
+          fi
+
+      - name: Destroy (ordered, same path as local)
+        if: steps.check.outputs.needed == 'true'
+        run: task k8s-preclean destroy-platform destroy-cluster destroy-network
+
+      - name: Verify clean
+        if: always() && steps.check.outputs.needed == 'true'
+        run: task verify-clean

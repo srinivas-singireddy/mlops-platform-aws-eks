@@ -1,0 +1,93 @@
+name: rebuild
+
+# Brings the platform up from CI: network -> cluster -> platform -> ArgoCD converge.
+# Manual only ("Run workflow"), never on merge. The job waits for approval in
+# environment "production". Role gha-mlops-apply trusts only this file, on main,
+# in that environment.
+# Plans: each root's plan is printed in the log right before it is applied
+# (task apply = terraform apply -auto-approve per root). Approval is given before
+# the run, not per plan: cluster/platform cannot be planned until the root before
+# them exists. Teardown is separate: destroy.yml (manual, or nightly 21:45 UTC).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: platform-lifecycle
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-central-1
+  AWS_DEFAULT_REGION: eu-central-1
+  TF_IN_AUTOMATION: "true"
+  EXPECTED_APPS: 7
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Show OIDC subject (diagnostic, not a secret)
+        run: |
+          TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
+          echo "$TOKEN" | cut -d. -f2 | python3 -c 'import sys,base64,json; p=sys.stdin.read().strip(); p+="="*(-len(p)%4); print("sub:", json.loads(base64.urlsafe_b64decode(p))["sub"])'
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::938822141378:role/gha-mlops-apply
+          aws-region: eu-central-1
+          role-duration-seconds: 7200
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.14.8
+          terraform_wrapper: false
+
+      - name: Install Task
+        run: |
+          sh -c "$(curl -fsSL https://taskfile.dev/install.sh)" -- -d -b "$HOME/.local/bin" v3.51.1
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: "Apply (same path as local: network, cluster, kubeconfig, platform, monitoring, webhooks)"
+        id: apply
+        run: |
+          start=$(date +%s)
+          task apply
+          echo "apply_s=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
+
+      - name: Converge (all ArgoCD apps present, Synced and Healthy)
+        id: converge
+        run: |
+          start=$(date +%s)
+          for i in $(seq 1 20); do
+            n=$(kubectl get applications -n argocd --no-headers 2>/dev/null | wc -l | tr -d ' ')
+            echo "applications: $n of $EXPECTED_APPS"
+            [ "$n" -ge "$EXPECTED_APPS" ] && break
+            [ "$i" -eq 20 ] && { echo "ERROR: only $n applications after 5 min"; exit 1; }
+            sleep 15
+          done
+          kubectl wait applications --all -n argocd --for=jsonpath='{.status.sync.status}'=Synced --timeout=20m
+          kubectl wait applications --all -n argocd --for=jsonpath='{.status.health.status}'=Healthy --timeout=20m
+          kubectl get applications -n argocd
+          echo "converge_s=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### rebuild"
+            echo "| phase | seconds |"
+            echo "|---|---|"
+            echo "| apply | ${{ steps.apply.outputs.apply_s || 'n/a' }} |"
+            echo "| converge | ${{ steps.converge.outputs.converge_s || 'n/a' }} |"
+            echo
+            echo "The cluster stays up until destroy.yml runs (manual, or nightly 21:45 UTC)."
+          } >> "$GITHUB_STEP_SUMMARY"

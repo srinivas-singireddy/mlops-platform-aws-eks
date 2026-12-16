@@ -60,7 +60,7 @@ jobs:
         id: apply
         run: |
           start=$(date +%s)
-          task apply
+          task -s apply
           echo "apply_s=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
 
       - name: Converge (all ArgoCD apps present, Synced and Healthy)

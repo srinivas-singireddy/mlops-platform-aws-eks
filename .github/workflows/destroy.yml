@@ -1,14 +1,28 @@
 name: destroy
 
-# Safety-net teardown: nightly, plus on demand via "Run workflow".
-# Idempotent: if verify-clean finds nothing, the job ends green and touches nothing.
-# GitHub cron is UTC: 21:45 UTC = 22:45 Berlin in winter (CET), 23:45 in summer (CEST).
+# Safety-net teardown: nightly (two schedules) plus on demand ("Run workflow").
+# GitHub cron is UTC and best-effort: runs can arrive late or be dropped.
+# On 2026-12-16 a 21:45 UTC run arrived ~12 h late (09:37 UTC) and tore down a
+# platform in daytime use. Hence the night-window guard below.
+#
+# Scheduled runs:  act only between 21:00 and 06:00 UTC (22:00-07:00 Berlin, winter).
+#                  Outside the window, with resources running: destroy nothing,
+#                  fail the run (red, notification) so a human decides.
+# Manual runs:     act at any time. "simulate_schedule" makes a manual run behave
+#                  like a scheduled one, to test the guard.
+# Idempotent:      if verify-clean finds nothing, the job ends green.
 # The role gha-mlops-destroy trusts only this file, on main, in environment "teardown".
 
 on:
   schedule:
     - cron: "45 21 * * *"
+    - cron: "45 23 * * *"
   workflow_dispatch:
+    inputs:
+      simulate_schedule:
+        description: "Behave like a scheduled run (night-window guard applies)"
+        type: boolean
+        default: false
 
 permissions:
   id-token: write
@@ -53,21 +67,37 @@ jobs:
           sh -c "$(curl -fsSL https://taskfile.dev/install.sh)" -- -d -b "$HOME/.local/bin" v3.51.1
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Anything to destroy?
+      - name: Anything to destroy? (night-window guard for scheduled runs)
         id: check
+        env:
+          SIMULATE: ${{ inputs.simulate_schedule }}
         run: |
-          if task verify-clean; then
+          if task -s verify-clean; then
             echo "needed=false" >> "$GITHUB_OUTPUT"
             echo "### Nothing to destroy: account already clean" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "needed=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          hour=$((10#$(date -u +%H)))
+          scheduled=false
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] || [ "$SIMULATE" = "true" ]; then scheduled=true; fi
+          echo "event=$GITHUB_EVENT_NAME simulate=$SIMULATE hour_utc=$hour scheduled=$scheduled"
+          if [ "$scheduled" = "true" ] && [ "$hour" -ge 6 ] && [ "$hour" -lt 21 ]; then
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Scheduled destroy SKIPPED: arrived at ${hour}h UTC, outside the 21:00-06:00 UTC window"
+              echo "Resources are still running (see verify-clean output in the log). Nothing was destroyed."
+              echo "If the platform is not in use, run this workflow manually."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Scheduled destroy skipped outside the night window while resources exist"
+            exit 1
+          fi
+          echo "needed=true" >> "$GITHUB_OUTPUT"
 
       - name: Kubeconfig (only if the cluster exists)
         if: steps.check.outputs.needed == 'true'
         run: |
           if aws eks describe-cluster --name mlops-lab >/dev/null 2>&1; then
-            task kubeconfig
+            task -s kubeconfig
             kubectl auth whoami
           else
             echo "No EKS cluster: k8s-preclean will skip itself"
@@ -75,8 +105,8 @@ jobs:
 
       - name: Destroy (ordered, same path as local)
         if: steps.check.outputs.needed == 'true'
-        run: task k8s-preclean destroy-platform destroy-cluster destroy-network
+        run: task -s k8s-preclean destroy-platform destroy-cluster destroy-network
 
       - name: Verify clean
         if: always() && steps.check.outputs.needed == 'true'
-        run: task verify-clean
+        run: task -s verify-clean

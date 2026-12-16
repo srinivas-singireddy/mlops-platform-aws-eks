@@ -129,4 +129,9 @@ jobs:
             echo
             echo "**cluster / platform:** not planned on PRs (they need a running cluster and cluster read access); see rebuild.yml."
           } > comment.md
-          gh pr comment "$PR" --body-file comment.md --edit-last --create-if-none
+          for i in 1 2 3; do
+            if gh pr comment "$PR" --body-file comment.md --edit-last --create-if-none; then exit 0; fi
+            echo "comment attempt $i failed, retrying in 10s"
+            sleep 10
+          done
+          echo "::warning::Could not post the plan comment (GitHub API problem). The plan result is in the log of the previous step."

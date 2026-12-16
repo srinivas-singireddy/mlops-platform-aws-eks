@@ -20,7 +20,6 @@ module "vpc" {
   azs                  = var.azs
   public_subnet_cidrs  = var.public_subnet_cidrs
   private_subnet_cidrs = var.private_subnet_cidrs
-  nat_instance_type    = var.nat_instance_type
 
 
 }

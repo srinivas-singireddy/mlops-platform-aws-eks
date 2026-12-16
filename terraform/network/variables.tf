@@ -38,7 +38,3 @@ variable "private_subnet_cidrs" {
 
 }
 
-variable "nat_instance_type" {
-  type    = string
-  default = "t4g.nano" # ARM, ~€3/month. Cheapest viable NAT.
-}

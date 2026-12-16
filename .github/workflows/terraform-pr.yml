@@ -1,0 +1,132 @@
+name: terraform-pr
+
+# PR checks for the IaC repo (Option A, decided 2026-12-16):
+# - static: fmt, validate, tflint on all four roots (no AWS access needed)
+# - plan:   real plan for network only, with the read-only role gha-mlops-plan.
+#   cluster/platform are not planned on PRs: they need a running cluster and
+#   cluster read access (Helm releases are Kubernetes Secrets). rebuild.yml
+#   shows their plans before any apply.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  TF_VERSION: 1.14.8
+  TFLINT_VERSION: 0.66.0
+  TF_IN_AUTOMATION: "true"
+
+jobs:
+  static:
+    name: static checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: terraform fmt
+        run: terraform fmt -check -recursive terraform
+
+      - name: terraform validate (all roots, no backend)
+        run: |
+          for r in bootstrap network cluster platform; do
+            echo "::group::validate $r"
+            terraform -chdir=terraform/$r init -backend=false -input=false >/dev/null
+            terraform -chdir=terraform/$r validate
+            echo "::endgroup::"
+          done
+
+      - name: Install tflint (pinned, checksum verified)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$HOME/.local/bin" /tmp/tflint-dl
+          gh release download "v${TFLINT_VERSION}" --repo terraform-linters/tflint \
+            --pattern tflint_linux_amd64.zip --pattern checksums.txt --dir /tmp/tflint-dl
+          (cd /tmp/tflint-dl && sha256sum -c checksums.txt --ignore-missing)
+          unzip -o /tmp/tflint-dl/tflint_linux_amd64.zip -d "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: tflint
+        run: |
+          tflint --version
+          tflint --init --config "$PWD/.tflint.hcl"
+          tflint --recursive --config "$PWD/.tflint.hcl" --chdir terraform
+
+  plan-network:
+    name: plan (network)
+    needs: static
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Show OIDC subject (diagnostic, not a secret)
+        run: |
+          TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
+          echo "$TOKEN" | cut -d. -f2 | python3 -c 'import sys,base64,json; p=sys.stdin.read().strip(); p+="="*(-len(p)%4); print("sub:", json.loads(base64.urlsafe_b64decode(p))["sub"])'
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::938822141378:role/gha-mlops-plan
+          aws-region: eu-central-1
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: terraform plan (network, read-only, no lock)
+        id: plan
+        run: |
+          terraform -chdir=terraform/network init -input=false >/dev/null
+          set +e
+          terraform -chdir=terraform/network plan -lock=false -input=false -no-color -detailed-exitcode > plan.txt 2>&1
+          rc=$?
+          set -e
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          cat plan.txt
+          if [ "$rc" -eq 1 ]; then exit 1; fi
+
+      - name: Comment plan on PR
+        if: always() && steps.plan.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RC: ${{ steps.plan.outputs.rc }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          SUMMARY=$(grep -E "^(Plan:|No changes\.)|Error:" plan.txt | head -5 || true)
+          {
+            echo "### Terraform plan: network"
+            echo "Exit code \`$RC\` (0 = no changes, 2 = changes, 1 = error)"
+            echo
+            echo '```'
+            echo "$SUMMARY"
+            echo '```'
+            echo "<details><summary>Full plan</summary>"
+            echo
+            echo '```'
+            tail -c 50000 plan.txt
+            echo '```'
+            echo "</details>"
+            echo
+            echo "**cluster / platform:** not planned on PRs (they need a running cluster and cluster read access); see rebuild.yml."
+          } > comment.md
+          gh pr comment "$PR" --body-file comment.md --edit-last --create-if-none

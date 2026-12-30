@@ -4,46 +4,18 @@
 # OIDC provider, which lives in terraform/cluster.
 # ─────────────────────────────────────────────────────────────
 
-locals {
-  # The Karpenter controller pod runs in the "karpenter" namespace
-  # with a service account also called "karpenter".
-  # These two values are used in the IRSA trust policy.
-  karpenter_namespace       = "karpenter"
-  karpenter_service_account = "karpenter"
-}
-
 # ── 1. Controller role (assumed by the Karpenter pod via IRSA) ──
+# Bound to exactly one service account: karpenter/karpenter.
 
-data "aws_iam_policy_document" "karpenter_controller_assume" {
-  statement {
-    effect  = "Allow"
-    actions = ["sts:AssumeRoleWithWebIdentity"]
+module "karpenter_controller_irsa" {
+  source = "git::https://github.com/srinivas-singireddy/terraform-aws-mlops-modules.git//modules/irsa-role?ref=irsa-role-v1.0.0"
 
-    principals {
-      type = "Federated"
-      # The EKS module exposes the OIDC provider ARN as an output.
-      identifiers = [module.eks.oidc_provider_arn]
-    }
+  name              = "karpenter-controller-${var.cluster_name}"
+  oidc_provider_arn = module.eks.oidc_provider_arn
+  namespace         = "karpenter"
+  service_account   = "karpenter"
 
-    condition {
-      test     = "StringEquals"
-      variable = "${module.eks.oidc_provider}:sub"
-      # This binds the role to exactly one service account in one namespace.
-      # A different SA or namespace cannot assume this role.
-      values = ["system:serviceaccount:${local.karpenter_namespace}:${local.karpenter_service_account}"]
-    }
-
-    condition {
-      test     = "StringEquals"
-      variable = "${module.eks.oidc_provider}:aud"
-      values   = ["sts.amazonaws.com"]
-    }
-  }
-}
-
-resource "aws_iam_role" "karpenter_controller" {
-  name               = "karpenter-controller-${var.cluster_name}"
-  assume_role_policy = data.aws_iam_policy_document.karpenter_controller_assume.json
+  policy_arns = { controller = aws_iam_policy.karpenter_controller.arn }
 
   tags = {
     Project = "mlops-platform"
@@ -152,10 +124,6 @@ resource "aws_iam_policy" "karpenter_controller" {
   policy = data.aws_iam_policy_document.karpenter_controller.json
 }
 
-resource "aws_iam_role_policy_attachment" "karpenter_controller" {
-  role       = aws_iam_role.karpenter_controller.name
-  policy_arn = aws_iam_policy.karpenter_controller.arn
-}
 
 # ── 2. Node role (assumed by EC2 instances Karpenter launches) ──
 
@@ -349,7 +317,7 @@ resource "aws_cloudwatch_event_target" "karpenter_state_change" {
 
 output "karpenter_controller_role_arn" {
   description = "IRSA role ARN — annotate the Karpenter ServiceAccount with this"
-  value       = aws_iam_role.karpenter_controller.arn
+  value       = module.karpenter_controller_irsa.role_arn
 }
 
 output "karpenter_node_instance_profile_name" {

@@ -5,38 +5,15 @@
 # The bucket it points at, however, is durable and lives in bootstrap.
 # ─────────────────────────────────────────────────────────────
 
-locals {
-  tempo_namespace       = "monitoring"
-  tempo_service_account = "tempo"
-}
+module "tempo_irsa" {
+  source = "git::https://github.com/srinivas-singireddy/terraform-aws-mlops-modules.git//modules/irsa-role?ref=irsa-role-v1.0.0"
 
-data "aws_iam_policy_document" "tempo_assume" {
-  statement {
-    effect  = "Allow"
-    actions = ["sts:AssumeRoleWithWebIdentity"]
+  name              = "tempo-${var.cluster_name}"
+  oidc_provider_arn = module.eks.oidc_provider_arn
+  namespace         = "monitoring"
+  service_account   = "tempo"
 
-    principals {
-      type        = "Federated"
-      identifiers = [module.eks.oidc_provider_arn]
-    }
-
-    condition {
-      test     = "StringEquals"
-      variable = "${module.eks.oidc_provider}:sub"
-      values   = ["system:serviceaccount:${local.tempo_namespace}:${local.tempo_service_account}"]
-    }
-
-    condition {
-      test     = "StringEquals"
-      variable = "${module.eks.oidc_provider}:aud"
-      values   = ["sts.amazonaws.com"]
-    }
-  }
-}
-
-resource "aws_iam_role" "tempo" {
-  name               = "tempo-${var.cluster_name}"
-  assume_role_policy = data.aws_iam_policy_document.tempo_assume.json
+  inline_policies = { "tempo-s3-access" = data.aws_iam_policy_document.tempo_s3.json }
 
   tags = {
     Project   = "mlops-platform"
@@ -63,13 +40,7 @@ data "aws_iam_policy_document" "tempo_s3" {
   }
 }
 
-resource "aws_iam_role_policy" "tempo_s3" {
-  name   = "tempo-s3-access"
-  role   = aws_iam_role.tempo.id
-  policy = data.aws_iam_policy_document.tempo_s3.json
-}
-
 output "tempo_role_arn" {
-  value       = aws_iam_role.tempo.arn
+  value       = module.tempo_irsa.role_arn
   description = "IRSA role ARN for Tempo's service account annotation"
 }

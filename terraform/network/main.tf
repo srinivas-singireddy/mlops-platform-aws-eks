@@ -13,7 +13,7 @@ provider "aws" {
 }
 
 module "vpc" {
-  source = "./modules/vpc"
+  source = "git::https://github.com/srinivas-singireddy/terraform-aws-mlops-modules.git//modules/eks-vpc?ref=eks-vpc-v1.0.0"
 
   name                 = var.name
   vpc_cidr             = var.vpc_cidr
